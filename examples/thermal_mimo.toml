@@ -1,0 +1,17 @@
+# Reference example: 2-zone thermal MIMO plant with a uniform diagonal state-feedback gain.
+# 2-zone coupled thermal plant (TCLab-style, 1 s sample step), deviation coordinates around the setpoint.
+# Controller: u = K z with K = -2 I (each heater responds to its own zone's deviation).
+
+[meta]
+name = "2-zone coupled thermal plant (1s step)"
+description = "Two coupled heater zones; u = heater duty-cycle deviation, z = zone temperature deviation (degC)."
+
+[plant]
+A = [[0.96, 0.03], [0.03, 0.95]]
+B = [[0.12, 0.00], [0.00, 0.10]]
+state_bounds = [20.0, 20.0]   # max degC deviation from setpoint
+input_bounds = [1.0, 1.0]     # heater duty-cycle limit
+
+[controller]
+kind = "linear"
+K = [[-2.0, 0.0], [0.0, -2.0]]

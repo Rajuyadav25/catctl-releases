@@ -1,0 +1,15 @@
+# Quadrotor pitch/roll coupled hover (open-loop unstable, eigenvalues 1.07 and 1.03) with a feedback gain that is far
+# too weak: A - B K has eigenvalues 1.055 and 1.015, so the closed loop diverges. catctl must refuse it.
+
+[meta]
+name = "Quadrotor pitch/roll hover, under-gained controller"
+
+[plant]
+A = [[1.05, 0.02], [0.02, 1.05]]
+B = [[0.15, 0.00], [0.00, 0.15]]
+state_bounds = [1.0, 1.0]
+input_bounds = [1.0, 1.0]
+
+[controller]
+kind = "linear"
+K = [[-0.1, 0.0], [0.0, -0.1]]

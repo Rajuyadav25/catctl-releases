@@ -1,0 +1,20 @@
+catctl Binary Evaluation License
+
+Copyright (c) 2026 Raju Yadav Nakka. All rights reserved.
+
+Permission is granted to download and run the compiled catctl binaries published in this repository's releases, and
+to use the firmware and certificates they generate, for evaluation and testing purposes only.
+
+You may not:
+  * redistribute, sublicense, sell or publish the catctl binaries (in whole or in part), or
+  * reverse engineer, decompile or disassemble the catctl binaries, except to the extent applicable law expressly
+    permits it despite this restriction.
+
+The examples and Python tools in this repository may be used and modified for use with catctl.
+
+Commercial use and licensing: open a GitHub Issue on this repository or contact the copyright holder directly.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE OR OF FIRMWARE IT GENERATES.
+CERTIFICATES APPLY ONLY TO THE STATED PLANT MODEL AND ASSUMPTIONS; THEY ARE NOT A SAFETY CERTIFICATION.

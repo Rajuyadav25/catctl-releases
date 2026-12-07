@@ -1,0 +1,41 @@
+# Averaged DC-DC buck converter (CCM) with a digital PI voltage loop.
+#
+# Hardware (benchtop): V_in = 12 V, V_out = 5 V (nominal duty D = 5/12 = 0.41667), L = 100 uH, C = 100 uF,
+# R_load = 5 ohm (I_out = 1 A), f_s = 50 kHz, one control update per switching period: T_s = 20 us.
+# LC pair: w0 = 1/sqrt(LC) = 1e4 rad/s (1.59 kHz), damping zeta = (1/(2 R)) sqrt(L/C) = 0.1 (load damping only).
+#
+# Continuous-time small-signal averaged model about (D, I_L = 1 A, V_C = 5 V), x = [di_L (A), dv_C (V)], u = dd:
+#   d(di_L)/dt = (V_in dd - dv_C) / L,     d(dv_C)/dt = (di_L - dv_C / R) / C
+#   Ac = [[0, -1/L], [1/C, -1/(R C)]],     Bc = [[V_in / L], [0]]
+# Zero-order hold at T_s: exp([[Ac, Bc], [0, 0]] T_s) = [[Ad, Bd], [0, 1]]   (values below, to full f64 precision).
+# Discrete integrator of the voltage error (setpoint deviation r = 0): e_int[k+1] = e_int[k] - alpha dv_C[k],
+#   alpha = T_s / tau_i = 0.1 (tau_i = 200 us), so e_int is in volts and A stays well-conditioned.
+# State z = [di_L, dv_C, e_int]; input u = [dd] (duty-cycle deviation).
+#
+# Controller: digital PI on the output voltage only (no current sensing, so the di_L column is 0.0):
+#   u = -Kp dv_C + Ki e_int,   Kp = 0.01 (duty per volt), Ki = 0.012 (duty per scaled volt)
+#   -> K = [[0.0, -Kp, Ki]]. Closed-loop eigenvalues 0.96619 +- 0.20501j, 0.98696 (spectral radius 0.98770).
+# Why the margin is modest: with voltage-only feedback the PI barely damps the lightly damped LC pair (open-loop pole
+# radius 0.98020); over all Kp > 0, Ki > 0 the best spectral radius found on a grid is ~0.9874. Inductor-current feedback
+# would damp it further but is outside a voltage-only PI. 1 - rho per 20 us step ~ 1.2e-2 is a ~1.6 ms time constant.
+# Over-aggressive gains (e.g. Kp = 0.5, Ki = 0.1: spectral radius 1.046) are refused (exit 1).
+#
+# Validity envelope (MODEL ASSUMPTIONS; the certificate holds only inside it):
+#   * averaged CCM model at the nominal load point; no sub-cycle PWM ripple, no ESR / DCR / dead time, ideal switches;
+#   * CCM: inductor ripple dI = (V_in - V_out) D T_s / L = 0.583 A p-p, so i_L > 0 needs di_L > -0.708 A -> |di_L| <= 0.7 A;
+#   * |dv_C| <= 1 V, |e_int| <= 1 (scaled V);
+#   * unsaturated linear PI: |dd| <= 0.4 keeps d = D + dd inside [0.0167, 0.8167] (no duty clamp active).
+
+[meta]
+name = "Buck converter 12V->5V, digital PI (CCM, 50 kHz)"
+description = "Averaged CCM buck, ZOH at Ts = 20 us, voltage-only PI with a scaled discrete integrator."
+
+[plant]
+A = [[0.9803295444599621, -0.19474843184571072, 0.0], [0.19474843184571072, 0.9413798580908218, 0.0], [0.0, -0.1, 1.0]]
+B = [[2.3841902754446163], [0.2360454664804394], [0.0]]
+state_bounds = [0.7, 1.0, 1.0]
+input_bounds = [0.4]
+
+[controller]
+kind = "linear"
+K = [[0.0, -0.01, 0.012]]

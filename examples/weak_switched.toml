@@ -1,0 +1,20 @@
+# Gain-scheduled (switched) controller on the scalar-input plant diag(1.2, 0.5), B = e0:
+#   u = -1.1 z0  if z1 > 0,   u = -1.0 z0  otherwise.
+# Both closed-loop modes are stable (diag(0.1, 0.5) and diag(0.2, 0.5)), but the control law jumps across z1 = 0, so the
+# certifier can only claim SwitchedHomogeneous (an almost-everywhere bound): Weak tier. Strict mode refuses to emit it;
+# `catctl build --allow-weak` emits it labelled WEAK.
+
+[meta]
+name = "Switched gain on diag(1.2, 0.5)"
+
+[plant]
+A = [[1.2, 0.0], [0.0, 0.5]]
+B = [[1.0], [0.0]]
+state_bounds = [10.0, 10.0]
+input_bounds = [100.0]
+
+[controller]
+kind = "switched_linear"
+switch_state = 1
+K_pos = [[-1.1, 0.0]]
+K_neg = [[-1.0, 0.0]]
