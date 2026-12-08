@@ -181,24 +181,46 @@ Measured on the firmware emitted for `examples/thermal_mimo.toml`:
 * target `thumbv7em-none-eabihf`, rustc 1.100.0, Apple clang 17;
 * section sizes from `llvm-size -A`.
 
-| artifact | `.text` | `.rodata` | `.data` | `.bss` | undefined symbols |
-|---|---:|---:|---:|---:|---|
-| Rust `controller.rs` object, `-C opt-level=z` | 1188 | 0 | 0 | 0 | `__aeabi_dadd/dsub/dmul/dcmpeq`, `__aeabi_memcpy/memcpy8` |
-| Rust `controller.rs` object, `-C opt-level=3` | 690 | 0 | 0 | 0 | `__aeabi_dadd/dmul/dcmpeq`, `__aeabi_memclr8` |
-| Rust linked firmware, `opt-level=z` | 3862 | 0 | 0 | 0 | none |
-| Rust linked firmware, `opt-level=3` | 2728 | 0 | 0 | 0 | none |
-| C `controller.c` object, clang `-Os` | 1490 | 0 | 0 | 0 | `__aeabi_dadd/dsub/dmul/dcmpeq` |
-| C `controller.c` object, clang `-O3` | 760 | 0 | 0 | 0 | `__aeabi_dadd/dmul/dcmpeq` |
+| artifact | `.text` | `.rodata` | `.data` | `.bss` | `controller_step` stack (`-fstack-usage`) | undefined symbols |
+|---|---:|---:|---:|---:|---:|---|
+| Rust `controller.rs` object, `-C opt-level=z` | 1188 | 0 | 0 | 0 | not measured | `__aeabi_dadd/dsub/dmul/dcmpeq`, `__aeabi_memcpy/memcpy8` |
+| Rust `controller.rs` object, `-C opt-level=3` | 690 | 0 | 0 | 0 | not measured | `__aeabi_dadd/dmul/dcmpeq`, `__aeabi_memclr8` |
+| Rust linked firmware, `opt-level=z` | 3862 | 0 | 0 | 0 | not measured | none |
+| Rust linked firmware, `opt-level=3` | 2728 | 0 | 0 | 0 | not measured | none |
+| C `controller.c` object, clang `-Os` | 1490 | 0 | 0 | 0 | 1760 B, `static` | `__aeabi_dadd/dsub/dmul/dcmpeq` |
+| C `controller.c` object, clang `-O3` | 760 | 0 | 0 | 0 | 144 B, `static` | `__aeabi_dadd/dmul/dcmpeq` |
+
+Static stack frames of the emitted C for all three passing examples (Apple clang 17, `-fstack-usage`, same target and
+flags; bytes from the `.su` files):
+
+| example | `controller_step` `-Os` | `controller_step` `-O3` | `controller_tick` (calls `controller_step`) | `controller_init` |
+|---|---:|---:|---:|---:|
+| `thermal_mimo` | 1760 B, `static` | 144 B, `static` | 48 B, `static` | 0 B, `static` |
+| `buck_pi` | 2544 B, `static` | 2544 B, `static` | 48 B, `static` | 0 B, `static` |
+| `saturated_actuator` | 7304 B, `static` | 7704 B, `static` | 48 B, `static` | 0 B, `static` |
+
+`clang -fstack-usage` measures the emitted controller function's own static stack frame. It excludes stack used inside
+the soft-float `f64` runtime helpers (`compiler-rt` / `libgcc`), and execution cycle counts remain unmeasured in v0.1.0.
 
 The C objects were built with `-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding -ffp-contract=off`.
 
 * **No RAM statics.** There is no `.rodata`, `.data` or `.bss`; the controller state is the caller's 4-double array. No
   artifact contains an allocator or `std` symbol.
+* **Stack is the RAM cost.** Every frame is bounded (`static`: no VLAs, `alloca` or recursion). `controller_step` keeps
+  its per-tick message arrays on the stack, so the frame grows with the controller's size: from 144 B up to about 7.7 KB
+  for the saturated controller. A tick needs the `controller_tick` frame plus the `controller_step` frame. Size the task
+  stack accordingly.
 * **Software f64.** The Cortex-M4F FPU is single precision, so f64 runs in software (`__aeabi_dadd` / `__aeabi_dmul`).
   * "Linked firmware" is the controller plus a 10-line `no_std` shim, linked with `--gc-sections`. It includes those
     routines; about 1.6 KB of its `.text` is `__adddf3` (864 B) and `__muldf3` (792 B).
   * The object rows exclude them.
-* **Not measured:** stack depth and cycle counts.
+* **Not measured:** stack frames of the Rust output, stack inside the soft-float helpers, and cycle counts.
+
+## Release verification
+
+Every release is gated by an automated 83-test Linux x86_64 CI suite. It covers strict C99 compilation
+(`-Wall -Wextra -Werror -pedantic`), `#![no_std]` Rust (`-D warnings`), fail-closed refusal cases, and bit-exact parity
+between the emitted code and the certified controller.
 
 ## v0.1.0 limits
 
