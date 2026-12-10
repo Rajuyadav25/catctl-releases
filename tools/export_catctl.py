@@ -293,7 +293,7 @@ def self_test(catctl_bin: str) -> int:
         r = check_controller(stable, catctl_bin)
         expect("stable gain K = -2 I", r.exit_code == 0 and r.status == "STRICT PASS" and r.claim == "Contraction",
                f"exit {r.exit_code}, {r.status}, claim {r.claim}, rho_cl {r.rho_cl:.9f}, invariant_radius {r.invariant_radius!r}, {r.exact_origin}")
-        expect("parity with examples/thermal_mimo.toml", f"{r.rho_cl:.9f}" == "0.768541020" and r.invariant_radius == 0.7292031388947591,
+        expect("parity with examples/thermal_mimo.toml", f"{r.rho_cl:.9f}" == "0.768541020" and r.invariant_radius == 0.7292038680971663,
                f"rho_cl {r.rho_cl!r}, invariant_radius {r.invariant_radius!r}")
         # 2. Unstable gain: FAIL, exit 1, and the build is refused with nothing written.
         unstable = write_plant_toml(os.path.join(tmp, "unstable.toml"), "quadrotor hover, under-gained",

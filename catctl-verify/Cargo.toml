@@ -1,0 +1,13 @@
+[package]
+name = "catctl-verify"
+version = "0.2.0"
+edition = "2024"
+description = "Standalone checker for catctl cert.json: re-verifies the contraction bound, the operating envelope, the f32 rounding bound and the emitted file hashes from the exported witness"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }  # exact (correctly rounded) float parsing
+sha2 = "0.10"

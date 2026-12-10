@@ -1,0 +1,46 @@
+# DC servo speed loop with parameter uncertainty: a 4-vertex polytope (kind = "saturated_linear").
+#
+# The saturated_actuator motor (L = 2 mH, K_t = K_e = 0.05, b = 1e-3, Ts = 1 ms, z = [di (A), dw (rad/s)], u = dV (V))
+# with the winding resistance R = 2 ohm and the inertia J = 1e-4 kg m^2 each uncertain by +-20%. Each vertex is the
+# zero-order hold of one (R, J) corner (tools/derive_examples.py, `zoh`). The certificate covers EVERY plant in the
+# convex hull of the four vertices, even one that changes every tick (model_scope: polytopic_convex_hull).
+#
+# Controller: u = clamp(-0.3 di - 0.2 dw, -5.9 V, +5.9 V). The clamp sits inside the 6 V input bound, so every
+# saturated rail is within input_bounds and the operating envelope (invariant_radius) is certified too; with
+# --precision f32 it is also certified to contain the f32 ultimate bound.
+#
+#   catctl check examples/servo_polytopic.toml                     # STRICT PASS, rho_cl 0.983831, radius 14.158
+#   catctl build examples/servo_polytopic.toml --precision f32 --lang both --out fw && catctl-verify fw/cert.json
+[meta]
+name = "DC servo, R and J +-20% (4-vertex polytope), clamp 5.9 V"
+description = "Brushed DC motor (L 2 mH, Kt 0.05, b 1e-3, Ts 1 ms), R = 2 ohm and J = 1e-4 +-20%; the controller clamps at 5.9 V, inside the 6 V amplifier range."
+
+[plant]
+state_bounds = [10.0, 200.0]
+input_bounds = [6.0]
+
+[[plant.vertices]]
+name = "R -20%, J -20%"
+A = [[0.444689239259021, -0.01704325404974571], [0.4260813512436429, 0.9815517418260111]]
+B = [[0.34328621054347913], [0.12105647742825067]]
+
+[[plant.vertices]]
+name = "R -20%, J +20%"
+A = [[0.44622951173461994, -0.017098133187222815], [0.28496888645371365, 0.9876703959966762]]
+B = [[0.34357979210402945], [0.08085641797865467]]
+
+[[plant.vertices]]
+name = "R +20%, J -20%"
+A = [[0.29755700311775996, -0.01441343430333418], [0.36033585758335435, 0.9821951325261333]]
+B = [[0.29043157388754065], [0.10814439104285317]]
+
+[[plant.vertices]]
+name = "R +20%, J +20%"
+A = [[0.2987641936263902, -0.014461601413060134], [0.24102669021766887, 0.9881005276489233]]
+B = [[0.29067670959726866], [0.07223406680330151]]
+
+[controller]
+kind = "saturated_linear"
+K = [[-0.3, -0.2]]
+limits = [5.9]
+

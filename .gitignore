@@ -1,0 +1,4 @@
+# Rust build output of catctl-verify
+target/
+# catctl-verify is a small library + checker binary; the lockfile is regenerated on build (not committed)
+catctl-verify/Cargo.lock
