@@ -1,8 +1,8 @@
 [package]
 name = "catctl-verify"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
-description = "Standalone checker for catctl cert.json: re-verifies the contraction bound, the operating envelope, the f32 rounding bound and the emitted file hashes from the exported witness"
+description = "Standalone checker for catctl cert.json: re-verifies the contraction bound, the operating envelope, the f32 rounding bound, the emitted file hashes and (with --spec) the plant.toml from the exported witness"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 publish = false
@@ -11,3 +11,4 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }  # exact (correctly rounded) float parsing
 sha2 = "0.10"
+toml = "0.8"  # --spec: parse plant.toml

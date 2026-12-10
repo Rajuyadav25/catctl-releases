@@ -16,6 +16,24 @@ This repository holds:
 The `catctl` compiler itself is not open source. Source-code audit access and commercial licensing are available by
 inquiry (open a GitHub Issue).
 
+## What's new in v0.2.1
+
+`catctl-verify` is hardened against certificate tampering:
+
+* **The list of emitted files is checked, not just the hashes.** The list must be non-empty, with no duplicate or
+  unsafe names, and with `controller.c` and `controller.h` together. A certificate without files verifies only with an
+  explicit `--no-files`.
+* **New `--spec <plant.toml>`.** It checks the certificate against the spec it was built from:
+  * the spec's SHA-256;
+  * the plant vertices and bounds, bit for bit;
+  * mode completeness: every closed-loop matrix the spec's plant and controller require must be exported, and no
+    other;
+  * for `f32`, a lower floor on `delta_u` from the unavoidable input and gain quantization.
+* **An `f32` certificate with an identically zero `delta_u` is refused** for any non-trivial controller, even
+  without `--spec`.
+
+The `catctl` compiler is unchanged apart from its version number.
+
 ## What's new in v0.2.0
 
 * **`--precision f32` for single-precision FPUs.**
@@ -38,44 +56,44 @@ inquiry (open a GitHub Issue).
   slots. For example, `saturated_actuator`'s `controller_step` stack fell from 7.3 to 7.7 KB (v0.1.0) to 104 to 360 B
   (`f64`) and 0 to 184 B (`f32`).
 
-## Download and verify (v0.2.0)
+## Download and verify (v0.2.1)
 
-Release assets: `catctl-v0.2.0-linux-x86_64.tar.gz`, `catctl-v0.2.0-macos-arm64.tar.gz`,
-`catctl-v0.2.0-windows-x86_64.zip`, `SHA256SUMS.txt`. Each archive contains both `catctl` and `catctl-verify`
+Release assets: `catctl-v0.2.1-linux-x86_64.tar.gz`, `catctl-v0.2.1-macos-arm64.tar.gz`,
+`catctl-v0.2.1-windows-x86_64.zip`, `SHA256SUMS.txt`. Each archive contains both `catctl` and `catctl-verify`
 (`catctl.exe` and `catctl-verify.exe` on Windows).
 
 **Linux (x86_64)**
 
 ```sh
-BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.0
-curl -LO $BASE/catctl-v0.2.0-linux-x86_64.tar.gz
+BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1
+curl -LO $BASE/catctl-v0.2.1-linux-x86_64.tar.gz
 curl -LO $BASE/SHA256SUMS.txt
-sha256sum --check --ignore-missing SHA256SUMS.txt     # catctl-v0.2.0-linux-x86_64.tar.gz: OK
-tar -xzf catctl-v0.2.0-linux-x86_64.tar.gz            # catctl, catctl-verify
-./catctl --version                                    # catctl 0.2.0
+sha256sum --check --ignore-missing SHA256SUMS.txt     # catctl-v0.2.1-linux-x86_64.tar.gz: OK
+tar -xzf catctl-v0.2.1-linux-x86_64.tar.gz            # catctl, catctl-verify
+./catctl --version                                    # catctl 0.2.1
 ```
 
 **macOS (Apple Silicon, arm64)**
 
 ```sh
-BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.0
-curl -LO $BASE/catctl-v0.2.0-macos-arm64.tar.gz
+BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1
+curl -LO $BASE/catctl-v0.2.1-macos-arm64.tar.gz
 curl -LO $BASE/SHA256SUMS.txt
-shasum -a 256 --check --ignore-missing SHA256SUMS.txt # catctl-v0.2.0-macos-arm64.tar.gz: OK
-tar -xzf catctl-v0.2.0-macos-arm64.tar.gz             # catctl, catctl-verify
-./catctl --version                                    # catctl 0.2.0
+shasum -a 256 --check --ignore-missing SHA256SUMS.txt # catctl-v0.2.1-macos-arm64.tar.gz: OK
+tar -xzf catctl-v0.2.1-macos-arm64.tar.gz             # catctl, catctl-verify
+./catctl --version                                    # catctl 0.2.1
 ```
 
 **Windows (x86_64, PowerShell)**
 
 ```powershell
-$Base = "https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.0"
-Invoke-WebRequest "$Base/catctl-v0.2.0-windows-x86_64.zip" -OutFile catctl-v0.2.0-windows-x86_64.zip
+$Base = "https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1"
+Invoke-WebRequest "$Base/catctl-v0.2.1-windows-x86_64.zip" -OutFile catctl-v0.2.1-windows-x86_64.zip
 Invoke-WebRequest "$Base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
-(Get-FileHash catctl-v0.2.0-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash catctl-v0.2.1-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
 Select-String "windows-x86_64.zip" SHA256SUMS.txt      # the two hashes must match
-Expand-Archive catctl-v0.2.0-windows-x86_64.zip -DestinationPath .
-.\catctl.exe --version                                 # catctl 0.2.0
+Expand-Archive catctl-v0.2.1-windows-x86_64.zip -DestinationPath .
+.\catctl.exe --version                                 # catctl 0.2.1
 ```
 
 ### Unsigned binaries
@@ -98,17 +116,17 @@ Run these from the directory holding the extracted binaries and this repository'
 `.\catctl.exe` and `.\catctl-verify.exe`):
 
 ```sh
-./catctl --version                                       # catctl 0.2.0
+./catctl --version                                       # catctl 0.2.1
 
 ./catctl check examples/thermal_mimo.toml                # status: STRICT PASS ... rho_cl: 0.768541020   (exit 0)
 ./catctl build examples/thermal_mimo.toml --lang both --out fw
 #   wrote fw/controller.rs, fw/controller.c, fw/controller.h, fw/cert.json (tier Strict)
 cc -std=c99 -Wall -Wextra -Werror -pedantic -c fw/controller.c   # freestanding, no libc / libm, no heap
-./catctl-verify fw/cert.json                             # catctl-verify 0.2.0: PASS ...                (exit 0)
+./catctl-verify fw/cert.json --spec examples/thermal_mimo.toml   # catctl-verify 0.2.1: PASS ...       (exit 0)
 
 ./catctl build examples/servo_polytopic.toml --precision f32 --lang both --out fw32
 cc -std=c99 -Wall -Wextra -Werror -pedantic -ffp-contract=off -c fw32/controller.c   # float only
-./catctl-verify fw32/cert.json                           # PASS, including the f32 rounding bound       (exit 0)
+./catctl-verify fw32/cert.json --spec examples/servo_polytopic.toml   # PASS, incl. f32 bound + spec  (exit 0)
 
 ./catctl check examples/unstable_plant.toml              # status: FAIL ... no common norm: 1.055000 ...   (exit 1)
 ./catctl build examples/unstable_plant.toml --lang both --out fw_bad
@@ -227,10 +245,13 @@ On 2,500 random points inside each example's state bounds, the observed deviatio
 ## `catctl-verify`
 
 ```sh
-./catctl-verify fw/cert.json                # exit 0 = PASS, 1 = FAIL, 2 = usage / unreadable input
-./catctl-verify fw/cert.json --no-files     # skip the SHA-256 checks of the emitted files
-./catctl-verify fw/cert.json --allow-weak   # accept a Weak-tier certificate (its contraction is still checked)
+./catctl-verify fw/cert.json                              # exit 0 = PASS, 1 = FAIL, 2 = usage / unreadable input
+./catctl-verify fw/cert.json --spec examples/plant.toml   # also check against the spec (recommended)
+./catctl-verify fw/cert.json --no-files                   # verify the mathematics only, not the emitted files
+./catctl-verify fw/cert.json --allow-weak                 # accept a Weak-tier certificate (contraction still checked)
 ```
+
+`--spec` also accepts `--spec=plant.toml`, in any position.
 
 From the witness alone, `catctl-verify` re-derives:
 
@@ -239,17 +260,44 @@ From the witness alone, `catctl-verify` re-derives:
 * **The operating envelope.** `invariant_radius` may not overstate the recomputed bound.
 * **The `f32` rounding bound.** `eps_t`, the ultimate bounds, `error_tol`, and the envelope with the shrunk input
   bounds, recomputed from `T`, the plant vertices and `delta_u`.
-* **The SHA-256 of every emitted file.**
+* **The emitted files.** A non-empty list with no duplicate or unsafe names and with `controller.c` and `controller.h`
+  together, and the SHA-256 of every file. `--no-files` skips this.
+* **`f32` sanity.** An identically zero `delta_u` is refused for a non-trivial controller.
 
-It depends only on `serde`, `serde_json` and `sha2` and contains no `catctl` code: about 700 lines of Rust in
-`catctl-verify/`.
+With `--spec <plant.toml>`, it also checks:
 
-**Trust boundary.** These inputs are taken from the witness, not re-derived:
+* **Integrity.** The SHA-256 of the spec file equals the certificate's `spec_sha256`.
+* **Plant and bounds.** The spec is parsed independently, with unknown keys refused. Its plant vertices and bounds
+  must equal the witness bit for bit.
+* **Mode completeness.** For every plant vertex and every controller mode, the checker re-derives `A_v + B_v G`:
+  * `linear`: `G = K`;
+  * `switched_linear`: both branches;
+  * `saturated_linear`: every saturation pattern that has a cell.
 
-* the exported closed-loop mode matrices and controller cell rows (catctl's extraction of the controller net in closed
-  loop with the plant vertices);
-* `delta_u` (catctl's forward error analysis of the emitted `f32` program);
-* the exact-origin proof and the net-vs-spec realization check.
+  Each of these matrices must be exported, to a relative 1e-12, and every exported mode must be one of them. A mode
+  can therefore not be dropped, added or altered.
+* **`f32` floor.** Every `delta_u[m]` must be at least the error that rounding the input and the gain to `f32` alone
+  causes. That floor is strictly below catctl's bound; catctl's `delta_u` is 26 to 135 times the floor on the
+  examples.
+
+It depends only on `serde`, `serde_json`, `sha2` and `toml`, and contains no `catctl` code: 1,053 lines of Rust in
+`catctl-verify/src/`.
+
+**Trust boundary.**
+
+* **Without `--spec`,** the exported mode matrices, controller cell rows, plant vertices and `delta_u` are taken from
+  the witness. Every bound is re-derived from them, but nothing ties them to the controller and plant you intended.
+* **`--spec` closes:**
+  * a substituted or edited spec;
+  * a plant or bounds that differ from it;
+  * dropped, added or altered modes;
+  * a `delta_u` below the unavoidable quantization error.
+* **What remains outside the checker, even with `--spec`:**
+  * the controller cell rows of the envelope proof (including saturated cells' affine terms);
+  * `delta_u` above its floor (catctl's forward error analysis);
+  * the exact-origin proof;
+  * whether the firmware realizes the spec's gains. catctl's own tests cover that; the checker verifies the firmware's
+    SHA-256.
 
 Build it from source (Rust 1.85+, edition 2024):
 
@@ -359,7 +407,7 @@ Every release is gated by an automated 107-test CI suite on Linux x86_64. It cov
 * tampering cases for `catctl-verify`;
 * `catctl-verify` on every built example.
 
-## v0.2.0 limits
+## v0.2.1 limits
 
 * **Dimensions and scope.** `NZ, NU <= 4`; full-state feedback only.
 * **The plant model.** Plants are one nominal model or a polytope of up to 64 vertices. The polytope is only as good as
@@ -379,8 +427,10 @@ Every release is gated by an automated 107-test CI suite on Linux x86_64. It cov
   * The ultimate bound holds while the state stays inside `state_bounds`. That is guaranteed when an `invariant_radius`
     is certified (the ball contains the ultimate bound), not otherwise.
   * `delta_u` also includes the net-vs-spec realization tolerance, which is checked on probe points rather than proved.
-* **`catctl-verify`'s trust boundary.** It re-derives every bound from the witness, but it takes the exported mode
-  matrices, the controller cell rows and `delta_u` from `catctl`.
+* **`catctl-verify`'s trust boundary.** It re-derives every bound from the witness.
+  * With `--spec`, it also ties the plant, the bounds and the closed-loop modes to the spec, and floors `delta_u`.
+  * It still takes from `catctl`: the controller cell rows of the envelope proof, `delta_u` above its floor, and the
+    exact-origin proof.
 * **Compile the emitted C with `-ffp-contract=off`, never `-ffast-math`.**
   * Bit-exactness covers every non-NaN value (including signed zeros and infinities).
   * A NaN result is a NaN on every platform, but its sign / payload bits are platform-defined (x86-64 generates

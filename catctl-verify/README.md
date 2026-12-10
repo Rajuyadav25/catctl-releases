@@ -2,13 +2,17 @@
 
 A small standalone checker for the `cert.json` that `catctl build` writes. It re-derives every number that a passing
 certificate claims, from the `witness` that the certificate exports. It depends only on `serde`, `serde_json` and
-`sha2`, and contains no catctl code: one library file of about 680 lines, written to be audited in one sitting.
+`sha2` and `toml`, and contains no catctl code: one library file of about 1,000 lines, written to be audited in one
+sitting.
 
 ```sh
-catctl-verify path/to/cert.json                # exit 0 = PASS, 1 = FAIL, 2 = usage / unreadable input
-catctl-verify path/to/cert.json --no-files     # skip the SHA-256 checks of the emitted files
-catctl-verify path/to/cert.json --allow-weak   # accept a Weak-tier certificate (its contraction is still checked)
+catctl-verify path/to/cert.json                            # exit 0 = PASS, 1 = FAIL, 2 = usage / unreadable input
+catctl-verify path/to/cert.json --spec path/to/plant.toml  # also check the certificate against the spec (recommended)
+catctl-verify path/to/cert.json --no-files                 # verify the mathematics only, not the emitted files
+catctl-verify path/to/cert.json --allow-weak               # accept a Weak-tier certificate (its contraction is still checked)
 ```
+
+`--spec` also accepts `--spec=plant.toml`, in any position.
 
 ## What it checks independently
 
@@ -27,16 +31,65 @@ catctl-verify path/to/cert.json --allow-weak   # accept a Weak-tier certificate 
   * the envelope with the input bounds shrunk by `delta_u`. The ball must contain the ultimate bound.
 
   The exported values must equal the recomputation exactly.
-* **Files.** Every file listed in `outputs_sha256` must sit next to `cert.json` and have that SHA-256.
+* **Files.** `outputs_sha256` must list the emitted files. A missing or empty list fails unless you pass `--no-files`.
+  The list fails on any of:
+  * a duplicate name;
+  * an absolute path, a directory component, `..` or a hidden file;
+  * `controller.c` without `controller.h`, or the reverse.
+
+  Every listed file must sit next to `cert.json` and have that SHA-256.
+* **A non-trivial `f32` controller has non-zero rounding error.** An `f32` certificate whose `delta_u` is identically
+  zero is refused, unless every exported mode equals an open-loop plant matrix.
+
+## `--spec <plant.toml>`
+
+With the `plant.toml` the certificate was built from, `catctl-verify` also checks:
+
+* **Integrity.** The SHA-256 of the spec file's bytes equals the certificate's `spec_sha256`.
+* **Plant and bounds.** The spec is parsed independently of catctl (unknown keys are refused). Its plant vertices
+  `(A_v, B_v)` must equal the witness bit for bit, and so must its `state_bounds` / `input_bounds`, wherever the
+  witness records them.
+* **Mode completeness.** It re-derives the closed-loop matrices `[[A_v + B_v G, 0], [0, 0]]` that the controller
+  requires on every plant vertex, where `G` is the gain in each controller mode:
+  * `linear`: `K`;
+  * `switched_linear`: `K_pos` and `K_neg`;
+  * `saturated_linear`: `K` with the saturated rows zeroed, for every saturation pattern. A pattern is required when the
+    checker can exhibit a point of it, which is every pattern when `K` has full row rank.
+
+  Every required matrix must be among the exported modes, to a relative 1e-12 (the controller net realizes the gain to a
+  few ulps). Every exported mode must be one of the candidates. `distinct_modes` must match. A mode can therefore
+  not be dropped or replaced.
+* **f32 floor.** Rounding the input (`|z_i| <= state_bounds[i]`) and the gain to `f32` alone causes an error of at least
+  `|K_mi| 2^-24 state_bounds[i]` per actuator, and catctl's `delta_u[m]` always includes that term.
+  * The checker requires `delta_u[m] >= max_i max(0.5 |K_mi - f32(K_mi)|, 0.25 2^-24 |K_mi|) state_bounds[i]`, a strict
+    floor below catctl's value. On the shipped examples catctl's `delta_u` is 26 to 135 times the floor.
+  * So a shrunken `delta_u` is refused, even when `eps_t` and the ultimate bounds were recomputed consistently with it.
 
 ## Trust boundary
 
-These inputs are taken from the witness, not re-derived:
+**Without `--spec`,** these are taken from the witness:
 
-* **The exported mode matrices `A_cl` and the controller cell rows.** They come from catctl's piecewise-linear
-  extraction of the controller net in closed loop with the plant vertices.
-* **`delta_u`.** It comes from catctl's forward error analysis of the emitted `f32` program.
-* **The exact-origin equilibrium proof and the net-vs-spec realization check.**
+* the exported mode matrices `A_cl`, the controller cell rows and the plant vertices;
+* `delta_u`.
+
+The checker re-derives every bound from them, but cannot tell whether they belong to the controller and plant you
+intended.
+
+**`--spec` closes:**
+
+* a substituted or edited spec (hash);
+* a plant or bounds that differ from the spec;
+* dropped, added or altered closed-loop modes (completeness against the spec's plant and gains);
+* a `delta_u` below the unavoidable `f32` quantization error.
+
+**What remains outside the checker, even with `--spec`:**
+
+* **The controller cell rows used by the operating-envelope proof,** including the affine terms of saturated cells.
+* **`delta_u` above its floor.** It comes from catctl's forward error analysis of the emitted `f32` program, which the
+  checker does not repeat.
+* **The exact-origin equilibrium proof.**
+* **Whether the emitted firmware actually realizes the spec's gains.** catctl's net-vs-spec realization check and its
+  bit-exact parity tests cover that. The checker only verifies the firmware's SHA-256 against `cert.json`.
 
 The spectral-norm upper bound is a port of catctl's, including its fixed floating-point safety margin for the Jacobi
 sweep.
