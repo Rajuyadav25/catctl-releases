@@ -16,6 +16,28 @@ This repository holds:
 The `catctl` compiler itself is not open source. Source-code audit access and commercial licensing are available by
 inquiry (open a GitHub Issue).
 
+## What's new in v0.2.2
+
+* **Direct, minimal `f32` firmware for `linear` and `saturated_linear`.**
+  * Each actuator is the controller law in plain binary32: `u_m = fl(K_m0) x_0 + fl(K_m1) x_1 + ...`, summed in a
+    fixed ascending order, then clamped with `if (u < -L) u = -L; if (u > L) u = L;`.
+  * Gains are exact hex-float literals `fl(K)` (round to nearest).
+  * Rails are `fl_rz(L)`, the largest binary32 value `<= L`: `5.9` is emitted as `5.8999996f`, while `6.0` stays
+    `6.0f`. So `|u_m| <= L_m` holds for every input.
+  * Same interface as before (`controller_step(x[4], s[4], y[4], s_next[4])`); about 2.5 KB of C source instead of
+    about 14 KB for `servo_polytopic`.
+  * `f64` firmware is unchanged.
+* **Tighter `f32` rounding bound.** `delta_u` is a forward error analysis of exactly that multiply-accumulate and
+  clamp. It includes input rounding, gain rounding, every product and sum, and the rail error `L - fl_rz(L)`.
+  * `servo_polytopic`: `delta_u` 8.79e-6, down from 8.06e-5.
+* **`saturated_actuator` now certifies an operating envelope in `f32`** (`invariant_radius` 13.421). Its emitted rail
+  is exactly `6.0f`, inside `input_bounds`. An actuator clamped at or inside its input bound no longer has that bound
+  shrunk by `delta_u`.
+* **`catctl-verify --spec` checks the firmware constants.** For `f32`, every gain and rail constant in `controller.c`
+  and `controller.rs` must equal `fl(K)` / `fl_rz(L)` of the spec bit for bit. A changed constant fails even when its
+  file hash in `cert.json` was updated to match. `f32` certificates are now witness version 2 (`codegen: "direct"`,
+  `rails_f32`); `f64` certificates stay version 1.
+
 ## What's new in v0.2.1
 
 `catctl-verify` is hardened against certificate tampering:
@@ -56,44 +78,44 @@ The `catctl` compiler is unchanged apart from its version number.
   slots. For example, `saturated_actuator`'s `controller_step` stack fell from 7.3 to 7.7 KB (v0.1.0) to 104 to 360 B
   (`f64`) and 0 to 184 B (`f32`).
 
-## Download and verify (v0.2.1)
+## Download and verify (v0.2.2)
 
-Release assets: `catctl-v0.2.1-linux-x86_64.tar.gz`, `catctl-v0.2.1-macos-arm64.tar.gz`,
-`catctl-v0.2.1-windows-x86_64.zip`, `SHA256SUMS.txt`. Each archive contains both `catctl` and `catctl-verify`
+Release assets: `catctl-v0.2.2-linux-x86_64.tar.gz`, `catctl-v0.2.2-macos-arm64.tar.gz`,
+`catctl-v0.2.2-windows-x86_64.zip`, `SHA256SUMS.txt`. Each archive contains both `catctl` and `catctl-verify`
 (`catctl.exe` and `catctl-verify.exe` on Windows).
 
 **Linux (x86_64)**
 
 ```sh
-BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1
-curl -LO $BASE/catctl-v0.2.1-linux-x86_64.tar.gz
+BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.2
+curl -LO $BASE/catctl-v0.2.2-linux-x86_64.tar.gz
 curl -LO $BASE/SHA256SUMS.txt
-sha256sum --check --ignore-missing SHA256SUMS.txt     # catctl-v0.2.1-linux-x86_64.tar.gz: OK
-tar -xzf catctl-v0.2.1-linux-x86_64.tar.gz            # catctl, catctl-verify
-./catctl --version                                    # catctl 0.2.1
+sha256sum --check --ignore-missing SHA256SUMS.txt     # catctl-v0.2.2-linux-x86_64.tar.gz: OK
+tar -xzf catctl-v0.2.2-linux-x86_64.tar.gz            # catctl, catctl-verify
+./catctl --version                                    # catctl 0.2.2
 ```
 
 **macOS (Apple Silicon, arm64)**
 
 ```sh
-BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1
-curl -LO $BASE/catctl-v0.2.1-macos-arm64.tar.gz
+BASE=https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.2
+curl -LO $BASE/catctl-v0.2.2-macos-arm64.tar.gz
 curl -LO $BASE/SHA256SUMS.txt
-shasum -a 256 --check --ignore-missing SHA256SUMS.txt # catctl-v0.2.1-macos-arm64.tar.gz: OK
-tar -xzf catctl-v0.2.1-macos-arm64.tar.gz             # catctl, catctl-verify
-./catctl --version                                    # catctl 0.2.1
+shasum -a 256 --check --ignore-missing SHA256SUMS.txt # catctl-v0.2.2-macos-arm64.tar.gz: OK
+tar -xzf catctl-v0.2.2-macos-arm64.tar.gz             # catctl, catctl-verify
+./catctl --version                                    # catctl 0.2.2
 ```
 
 **Windows (x86_64, PowerShell)**
 
 ```powershell
-$Base = "https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.1"
-Invoke-WebRequest "$Base/catctl-v0.2.1-windows-x86_64.zip" -OutFile catctl-v0.2.1-windows-x86_64.zip
+$Base = "https://github.com/Rajuyadav25/catctl-releases/releases/download/v0.2.2"
+Invoke-WebRequest "$Base/catctl-v0.2.2-windows-x86_64.zip" -OutFile catctl-v0.2.2-windows-x86_64.zip
 Invoke-WebRequest "$Base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
-(Get-FileHash catctl-v0.2.1-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash catctl-v0.2.2-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
 Select-String "windows-x86_64.zip" SHA256SUMS.txt      # the two hashes must match
-Expand-Archive catctl-v0.2.1-windows-x86_64.zip -DestinationPath .
-.\catctl.exe --version                                 # catctl 0.2.1
+Expand-Archive catctl-v0.2.2-windows-x86_64.zip -DestinationPath .
+.\catctl.exe --version                                 # catctl 0.2.2
 ```
 
 ### Unsigned binaries
@@ -116,13 +138,13 @@ Run these from the directory holding the extracted binaries and this repository'
 `.\catctl.exe` and `.\catctl-verify.exe`):
 
 ```sh
-./catctl --version                                       # catctl 0.2.1
+./catctl --version                                       # catctl 0.2.2
 
 ./catctl check examples/thermal_mimo.toml                # status: STRICT PASS ... rho_cl: 0.768541020   (exit 0)
 ./catctl build examples/thermal_mimo.toml --lang both --out fw
 #   wrote fw/controller.rs, fw/controller.c, fw/controller.h, fw/cert.json (tier Strict)
 cc -std=c99 -Wall -Wextra -Werror -pedantic -c fw/controller.c   # freestanding, no libc / libm, no heap
-./catctl-verify fw/cert.json --spec examples/thermal_mimo.toml   # catctl-verify 0.2.1: PASS ...       (exit 0)
+./catctl-verify fw/cert.json --spec examples/thermal_mimo.toml   # catctl-verify 0.2.2: PASS ...       (exit 0)
 
 ./catctl build examples/servo_polytopic.toml --precision f32 --lang both --out fw32
 cc -std=c99 -Wall -Wextra -Werror -pedantic -ffp-contract=off -c fw32/controller.c   # float only
@@ -149,7 +171,7 @@ envelope (`state_bounds`, `input_bounds`).
 |---|---|---|---|---|
 | `thermal_mimo.toml` | 2-zone coupled thermal plant, 1 s step (NZ = 2, NU = 2) | `linear`, `K = -2 I` | `STRICT PASS`, `rho_cl` 0.768541020, `invariant_radius` 0.72920, exit 0 | nominal model; \|dT\| <= 20 degC, \|u\| <= 1 (duty) |
 | `buck_pi.toml` | averaged CCM buck 12 V -> 5 V, L = C = 100 u, R = 5 ohm, ZOH at 20 us, plus a scaled discrete integrator (NZ = 3, NU = 1) | `linear` voltage-only PI, Kp = 0.01, Ki = 0.012 | `STRICT PASS`, `rho_cl` 0.987730928, `invariant_radius` 5.9320, exit 0 | averaged CCM at nominal load, no PWM ripple / ESR / DCR / dead time; \|di_L\| <= 0.7 A keeps CCM; unsaturated PI, \|dd\| <= 0.4 |
-| `saturated_actuator.toml` | DC servo (current, speed), ZOH at 1 ms, open-loop stable (NZ = 2, NU = 1) | `saturated_linear`, `K = [-0.3, -0.2]`, +-6 V | `STRICT PASS`, `rho_cl` 0.977466226 (all saturation regions), exit 0; no `invariant_radius` (see limits) | linear motor, no cogging or current limit; \|di\| <= 10 A, \|dw\| <= 200 rad/s |
+| `saturated_actuator.toml` | DC servo (current, speed), ZOH at 1 ms, open-loop stable (NZ = 2, NU = 1) | `saturated_linear`, `K = [-0.3, -0.2]`, +-6 V | `STRICT PASS`, `rho_cl` 0.977466226 (all saturation regions), exit 0; `invariant_radius` 13.421 with `--precision f32`, none with `f64` (see limits) | linear motor, no cogging or current limit; \|di\| <= 10 A, \|dw\| <= 200 rad/s |
 | `servo_polytopic.toml` | the same servo with R and J +-20%: a 4-vertex polytope | `saturated_linear`, `K = [-0.3, -0.2]`, +-5.9 V | `STRICT PASS`, `rho_cl` 0.983830807 over all 4 vertices, `invariant_radius` 14.158, exit 0; also with `--precision f32` | every plant in the convex hull of the vertices (`polytopic_convex_hull`) |
 | `unstable_plant.toml` | quadrotor pitch/roll hover, open-loop unstable | `linear`, `K = -0.1 I` (too weak) | `FAIL`, no common norm (1.055), exit 1 | refused: `build` writes nothing |
 | `weak_switched.toml` | diag(1.2, 0.5), scalar input | `switched_linear` on `z1 > 0` | `WEAK PASS (refused by strict mode)`, `SwitchedHomogeneous`, exit 1 | discontinuous law: emitted only with `--allow-weak`, labelled `WEAK`; refused with `--precision f32` |
@@ -185,30 +207,34 @@ For the plant `z+ = A z + B u` (or every `(A, B)` in the convex hull of the vert
 
 ### `--precision f32`
 
-* **Bit-exact binary32.** The `f32` firmware rounds every controller parameter to binary32 once. It is bit-exact on
-  `y` and `s_next` with `catctl`'s own `f32` reference evaluation, in C99 (with `-ffp-contract=off`) and in Rust.
-* **`delta_u`.** A forward error analysis of the exact emitted program, over the box `|z_i| <= state_bounds[i]`,
-  bounds the deviation `delta_u[m]` of every actuator from the certified controller. It covers input rounding,
-  parameter rounding, and every rounded operation.
+* **Direct binary32 law.** The `f32` firmware computes `u_m = fl(K_m0) x_0 + fl(K_m1) x_1 + ...` in ascending `j`
+  (exactly zero gains skipped), then clamps at `+-fl_rz(L_m)` for `saturated_linear`. Gains are hex-float `fl(K)`;
+  rails are rounded toward zero, so the output never exceeds `L_m`. It is bit-exact on `y` and `s_next` with `catctl`'s
+  own `f32` reference evaluation, in C99 (with `-ffp-contract=off`) and in Rust.
+* **`delta_u`.** A forward error analysis of exactly that program, over the box `|z_i| <= state_bounds[i]`, bounds the
+  deviation `delta_u[m]` of every actuator from the controller in exact arithmetic. It covers input rounding, gain
+  rounding, every product and sum, the rail error `L - fl_rz(L)`, and the realization tolerance.
 * **Closed loop.** The plant is `z+ = A z + B u`, so `||xi+||_T <= rho_cl ||xi||_T + eps_t`, with
   `eps_t = max_v sum_m delta_u[m] ||T [B_v e_m; 0]||_2`. Trajectories that stay where `delta_u` holds end up in
   `||xi||_T <= eps_t / (1 - rho_cl)`, with per-state bounds `ultimate_bound_state[i]`.
-* **Operating envelope.** The input bounds are shrunk by `delta_u`. The envelope is refused unless the certified ball
+* **Operating envelope.** An actuator clamped at `fl_rz(L_m) <= input_bounds[m]` meets its input bound for every
+  input, so it imposes no cap. Every other actuator's input bound is shrunk by `delta_u`. The envelope is refused unless the certified ball
   contains the ultimate bound, because only then is the ball invariant under the perturbation.
 * **Refusals.** `f32` refuses:
   * a switched (`Select`) controller, because its discontinuity has no finite-precision bound;
   * an ultimate bound above `--error-tol`;
   * a parameter that overflows or flushes to zero in `f32`.
 
-| example (`--precision f32`) | `delta_u` | `eps_t` | ultimate bound (T-norm) | max per-state bound | `invariant_radius` |
-|---|---|---:|---:|---:|---:|
-| `thermal_mimo` | 1.57e-5 (each of 2) | 5.17e-6 | 2.24e-5 | 1.53e-5 | 0.72919 |
-| `buck_pi` | 8.95e-9 | 1.98e-7 | 1.61e-5 | 2.25e-6 | 5.93200 |
-| `saturated_actuator` | 8.04e-5 | 9.38e-5 | 4.16e-3 | 3.10e-3 | none (see limits) |
-| `servo_polytopic` | 8.06e-5 | 4.59e-5 | 2.84e-3 | 2.84e-3 | 14.158 |
+| example (`--precision f32`) | `delta_u` | `eps_t` | ultimate bound (T-norm) | max per-state bound | `invariant_radius` | `controller.c` |
+|---|---|---:|---:|---:|---:|---:|
+| `thermal_mimo` | 4.77e-6 (each of 2) | 1.57e-6 | 6.80e-6 | 4.66e-6 | 0.72920 | 2480 B |
+| `buck_pi` | 4.26e-9 | 9.43e-8 | 7.68e-6 | 1.07e-6 | 5.93200 | 2475 B |
+| `saturated_actuator` | 8.40e-6 | 9.80e-6 | 4.35e-4 | 3.24e-4 | 13.421 | 2683 B |
+| `servo_polytopic` | 8.79e-6 | 5.01e-6 | 3.10e-4 | 3.10e-4 | 14.158 | 2704 B |
 
-On 2,500 random points inside each example's state bounds, the observed deviation `|u_f32 - u|` stayed between 5 and
-37 % of `delta_u`.
+On about 2,500 random points plus the box corners per example, the observed deviation `|u_f32 - u|` stayed between 8
+and 53 % of `delta_u`. (v0.2.1 had `delta_u` 8.06e-5 and a 14,060-byte `controller.c` for `servo_polytopic`, and no
+`saturated_actuator` envelope.)
 
 ### `cert.json`
 
@@ -355,7 +381,8 @@ print(b.cert["tier"], b.files)                         # Strict ['cert.json', 'c
 
 ## MCU footprint (Cortex-M4F)
 
-Measured on the firmware emitted for each example:
+Measured on the firmware emitted for each example by v0.2.0. The `f32` columns have not been re-measured for the
+v0.2.2 direct tick, which is smaller C source (about 2.5 KB per example):
 
 * **Toolchain:** target `thumbv7em-none-eabihf`, rustc 1.100.0, Apple clang 17.
 * **C flags:** `-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding -ffp-contract=off`.
@@ -407,7 +434,7 @@ Every release is gated by an automated 107-test CI suite on Linux x86_64. It cov
 * tampering cases for `catctl-verify`;
 * `catctl-verify` on every built example.
 
-## v0.2.1 limits
+## v0.2.2 limits
 
 * **Dimensions and scope.** `NZ, NU <= 4`; full-state feedback only.
 * **The plant model.** Plants are one nominal model or a polytope of up to 64 vertices. The polytope is only as good as
@@ -417,9 +444,10 @@ Every release is gated by an automated 107-test CI suite on Linux x86_64. It cov
   * an open-loop-unstable plant is refused;
   * `rho_cl` is bounded below by the open-loop plant's own rate;
   * the saturation level is realized to at most 2 ulp of `L`.
-  * Any saturated rail beyond `input_bounds` refuses the operating envelope. In `saturated_actuator` the realized rail
-    is one ulp beyond `input_bounds = [6.0]`, so it gets no `invariant_radius`. `servo_polytopic` clamps at 5.9 V and is
-    certified.
+  * With `--precision f64`, any saturated rail beyond `input_bounds` refuses the operating envelope. In
+    `saturated_actuator` the realized `f64` rail is one ulp beyond `input_bounds = [6.0]`, so it gets no `f64`
+    `invariant_radius`. With `--precision f32` the emitted rail is exactly `6.0f` and the envelope is certified
+    (13.421). `servo_polytopic` clamps at 5.9 V and is certified in both.
 * **The verifier fails closed on near-degenerate cells.** Example: `K = [[-0.8, 0.02], [0.01, -0.8]]` with
   `limits = [0.7, 0.7]` gives `FAIL` ("thin cone"), while nearby gains certify.
 * **`f32`.**
@@ -429,6 +457,9 @@ Every release is gated by an automated 107-test CI suite on Linux x86_64. It cov
   * `delta_u` also includes the net-vs-spec realization tolerance, which is checked on probe points rather than proved.
 * **`catctl-verify`'s trust boundary.** It re-derives every bound from the witness.
   * With `--spec`, it also ties the plant, the bounds and the closed-loop modes to the spec, and floors `delta_u`.
+  * For `f32` with `--spec`, it also checks `rails_f32 = fl_rz(limits)` and that every gain and rail constant in the
+    firmware equals `fl(K)` / `fl_rz(L)`. It checks the constants, not the arithmetic around them. Without `--spec` it
+    has no spec to compare against, so a changed constant with a matching updated hash is not detected.
   * It still takes from `catctl`: the controller cell rows of the envelope proof, `delta_u` above its floor, and the
     exact-origin proof.
 * **Compile the emitted C with `-ffp-contract=off`, never `-ffast-math`.**

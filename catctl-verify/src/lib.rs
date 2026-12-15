@@ -1,4 +1,4 @@
-//! `catctl-verify`: a standalone checker for the `cert.json` that `catctl build` writes (witness version 1).
+//! `catctl-verify`: a standalone checker for the `cert.json` that `catctl build` writes (witness versions 1 and 2).
 //!
 //! It depends only on `serde`, `serde_json` and `sha2`, never on catctl, and re-derives every number it accepts:
 //!
@@ -12,20 +12,25 @@
 //! 3. **f32 rounding.** For a `precision: "f32"` certificate, the exported actuator deviation bound `delta_u` enters the
 //!    plant as `B delta`: it recomputes `eps_t = max_v sum_m delta_u[m] ||T [B_v e_m; 0]||_2`, the ultimate bound
 //!    `eps_t / (1 - rho)` and the per-state bounds, which the certificate may not understate; checks `error_tol`; and
-//!    shrinks the input bounds by `delta_u` and requires the envelope radius to contain the ultimate bound.
+//!    shrinks the input bounds by `delta_u` and requires the envelope radius to contain the ultimate bound. Witness
+//!    version 2 (`codegen: "direct"`): an actuator with an exported binary32 rail `rails_f32[m] <= input_bounds[m]` is
+//!    clamped by the firmware for every input, so its rows impose no envelope cap.
 //! 4. **Files.** `outputs_sha256` must list the emitted files (non-empty, no duplicate or unsafe names, `controller.c`
 //!    and `controller.h` together); every listed file (next to `cert.json`) must exist and have that SHA-256.
 //! 5. **With `--spec <plant.toml>`:** the spec's SHA-256 must equal `spec_sha256`; its plant vertices and bounds must equal
 //!    the witness; every closed-loop matrix the spec requires (each vertex with the controller's gain in every mode that
 //!    can occur: one for `linear`, both branches for `switched_linear`, every saturation pattern that has a cell for
 //!    `saturated_linear`) must be among the exported modes, and every exported mode must be one of them; and for `f32`,
-//!    every `delta_u[m]` must be at least the rounding error that quantizing the input and the gain alone cause.
+//!    every `delta_u[m]` must be at least the rounding error that quantizing the input and the gain alone cause, and
+//!    (direct codegen) at least the rail error `L_m - fl_rz(L_m)`; `rails_f32` must equal `fl_rz(limits)` bit for bit;
+//!    and every gain and rail constant emitted in the firmware (`controller.c`, `controller.rs`) must equal `fl(K)` /
+//!    `fl_rz(L)` of the spec, with exactly one constant per non-zero `fl(K[m][j])` and per rail, each used in the tick.
 //!
 //! Trust boundary (NOT re-derived here): without `--spec`, that the exported modes and cell rows are the ones of the
 //! controller net and the plant vertices (catctl's piecewise-linear extraction); with `--spec`, the modes are checked
 //! against the spec's plant and gains (to a relative 1e-12), but the cell rows of the envelope proof still are not. Also
-//! not re-derived: the exact-origin equilibrium, the net-vs-spec realization check, that the emitted firmware realizes
-//! the spec, and `delta_u` itself (catctl's forward error analysis of the emitted f32 program); `--spec` only enforces a
+//! not re-derived: the exact-origin equilibrium, the net-vs-spec realization check, the arithmetic of the emitted tick
+//! beyond its constants (`--spec` checks every gain and rail constant, not the operations), and `delta_u` itself (catctl's forward error analysis of the emitted f32 program); `--spec` only enforces a
 //! lower floor on it. The spectral-norm bound is a port of catctl's (`spectral_norm_upper`), including its fixed
 //! floating-point safety margin for the Jacobi sweep.
 
@@ -104,6 +109,10 @@ struct Witness {
 #[derive(Deserialize)]
 struct Rounding {
     precision: String,
+    /// Witness version 2: `"direct"` (the spec's law emitted in binary32).
+    codegen: Option<String>,
+    /// Witness version 2: the emitted binary32 rails (`saturated_linear`).
+    rails_f32: Option<Vec<f64>>,
     delta_u: Vec<f64>,
     eps_t: f64,
     ultimate_bound_t: f64,
@@ -172,6 +181,11 @@ pub struct SpecReport {
     pub vertices: usize,
     pub required_modes: usize,
     pub delta_u_floor: Option<Vec<f64>>,
+    /// Direct f32 codegen: the number of firmware gain / rail constants checked against `fl(K)` / `fl_rz(L)` (`None`
+    /// when not applicable or skipped with `--no-files`).
+    pub firmware_constants: Option<usize>,
+    /// Direct f32 codegen: the spec's `fl(K)` (`nu x nz`) and `fl_rz(L)`, for the firmware check.
+    expected: Option<(Vec<Vec<f32>>, Option<Vec<f32>>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,8 +234,16 @@ pub fn verify_json_with_spec(text: &str, dir: &Path, opts: Options, spec: Option
         (t, c) => return fail(format!("tier {t} / claim {c} is not a passing certificate")),
     }
     let w = cert.witness.as_ref().ok_or(Error::Fail("no witness in cert.json".into()))?;
-    if w.witness_version != 1 {
+    if w.witness_version != 1 && w.witness_version != 2 {
         return fail(format!("unsupported witness_version {}", w.witness_version));
+    }
+    // Version 2 f32 certificates are direct codegen; version 1 carries no codegen fields.
+    if let Some(rb) = &w.rounding_bound {
+        match (w.witness_version, rb.codegen.as_deref()) {
+            (1, None) if rb.rails_f32.is_none() => {}
+            (2, Some("direct")) => {}
+            (v, c) => return fail(format!("witness_version {v} with rounding_bound codegen {c:?} is not supported")),
+        }
     }
     if w.contraction_margin != MARGIN || cert.assumptions.as_ref().is_some_and(|a| a.contraction_margin != MARGIN) {
         return fail(format!("contraction margin must be {MARGIN:e}"));
@@ -296,7 +318,8 @@ pub fn verify_json_with_spec(text: &str, dir: &Path, opts: Options, spec: Option
         Some(claimed) => {
             let env = w.envelope_witness.as_ref().ok_or(Error::Fail("invariant_radius claimed without envelope_witness".into()))?;
             let du = w.rounding_bound.as_ref().map(|r| r.delta_u.as_slice());
-            let r = envelope_radius(t, &x, env, du).map_err(|e| Error::Fail(format!("operating envelope: {e}")))?;
+            let rails = w.rounding_bound.as_ref().and_then(|r| r.rails_f32.as_deref());
+            let r = envelope_radius(t, &x, env, du, rails).map_err(|e| Error::Fail(format!("operating envelope: {e}")))?;
             if !(claimed <= r) {
                 return fail(format!("invariant_radius {claimed} overstates the verified bound {r}"));
             }
@@ -335,6 +358,30 @@ pub fn verify_json_with_spec(text: &str, dir: &Path, opts: Options, spec: Option
                 return fail(format!("{name}: SHA-256 {got} != {want}"));
             }
             files.push(name.clone());
+        }
+    }
+    // Direct f32 with --spec: every gain / rail constant of the emitted firmware is fl(K) / fl_rz(L) of the spec.
+    let mut spec_report = spec_report;
+    if let Some(sr) = spec_report.as_mut() {
+        if let Some((k32, rails)) = sr.expected.clone() {
+            if !opts.no_files {
+                let mut checked = 0usize;
+                let mut seen = 0usize;
+                for name in &files {
+                    let lang = match name.as_str() {
+                        "controller.c" => FwLang::C,
+                        "controller.rs" => FwLang::Rust,
+                        _ => continue,
+                    };
+                    let text = std::fs::read_to_string(dir.join(name)).map_err(|e| Error::Fail(format!("{name}: {e}")))?;
+                    checked += check_firmware_constants(&text, lang, &k32, rails.as_deref()).map_err(|e| Error::Fail(format!("--spec: {name}: {e}")))?;
+                    seen += 1;
+                }
+                if seen == 0 {
+                    return fail("--spec: direct f32 certificate lists no firmware (controller.c / controller.rs) to check the gain and rail constants of");
+                }
+                sr.firmware_constants = Some(checked);
+            }
         }
     }
     // f32 with --spec: delta_u may not be below the rounding that quantizing the input and the gain alone cause.
@@ -399,6 +446,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
             if let Some(sr) = &r.spec {
                 let _ = writeln!(out, "  spec: SHA-256 matches; {} plant vertices and the bounds match; all {} required (vertex, mode) matrices present{}", sr.vertices, sr.required_modes,
                                  sr.delta_u_floor.as_ref().map_or(String::new(), |f| format!("; delta_u above its f32 quantization floor {f:?}")));
+                match (&sr.expected, sr.firmware_constants) {
+                    (Some(_), Some(n)) => { let _ = writeln!(out, "  firmware: {n} gain / rail constants (all firmware files) equal fl(K) / fl_rz(L) of the spec"); }
+                    (Some(_), None) => { let _ = writeln!(out, "  firmware: gain / rail constants not checked (--no-files)"); }
+                    _ => {}
+                }
             }
             let _ = writeln!(out, "  files: {}", if opts.no_files { "not checked (--no-files)".into() } else { format!("{} SHA-256 verified ({})", r.files.len(), r.files.join(", ")) });
             let _ = writeln!(out, "  trust boundary: independently verified matrix contraction, operating envelope, and file hashes against exported mode witness");
@@ -687,14 +739,26 @@ fn verify_rounding(t: &Mat, x: &Mat, vertices: &[Vertex], rb: &Rounding, rho: f6
 /// and, in every listed controller cell, `|u_m| <= input_bounds[m]` (shrunk to `(input_bounds[m] - delta_u[m]) (1 -
 /// 4u)` for an f32 certificate). A constant cell output (a saturated rail) must lie within its bound; every quotient
 /// is rounded down by `(1 - 4u)`.
-fn envelope_radius(t: &Mat, x: &Mat, env: &Envelope, delta_u: Option<&[f64]>) -> Result<f64, String> {
+fn envelope_radius(t: &Mat, x: &Mat, env: &Envelope, delta_u: Option<&[f64]>, rails: Option<&[f64]>) -> Result<f64, String> {
     let n = t.len();
     let nu = env.input_bounds.len();
+    // Direct f32 codegen clamps actuator m at the binary32 rail `rails[m]`: |u_m| <= rails[m] for every input, so a
+    // rail within its input bound discharges every row of that actuator.
+    let clamped: Vec<bool> = match (rails, delta_u) {
+        (None, _) => vec![false; nu],
+        (Some(r), Some(_)) if r.len() == nu => {
+            if r.iter().any(|v| !(v.is_finite() && *v > 0.0 && (*v as f32) as f64 == *v)) {
+                return Err("rails_f32 must hold finite positive binary32 values".into());
+            }
+            r.iter().zip(&env.input_bounds).map(|(r, ub)| r <= ub).collect()
+        }
+        (Some(_), _) => return Err("rails_f32 has the wrong length or comes without delta_u".into()),
+    };
     let input_bounds: Vec<f64> = match delta_u {
         None => env.input_bounds.clone(),
         Some(du) if du.len() == nu => {
-            let v: Vec<f64> = env.input_bounds.iter().zip(du).map(|(ub, d)| (ub - d) * (1.0 - 4.0 * U)).collect();
-            if v.iter().any(|b| !(b.is_finite() && *b > 0.0)) {
+            let v: Vec<f64> = env.input_bounds.iter().zip(du).zip(&clamped).map(|((ub, d), c)| if *c { f64::INFINITY } else { (ub - d) * (1.0 - 4.0 * U) }).collect();
+            if v.iter().zip(&clamped).any(|(b, c)| !*c && !(b.is_finite() && *b > 0.0)) {
                 return Err("delta_u leaves no room in input_bounds".into());
             }
             v
@@ -728,6 +792,9 @@ fn envelope_radius(t: &Mat, x: &Mat, env: &Envelope, delta_u: Option<&[f64]>) ->
         }
         if !(r.gain.is_finite() && r.d_const.is_finite() && r.d_err.is_finite() && r.d_err >= 0.0 && r.y_row.iter().all(|v| v.is_finite())) {
             return Err(format!("actuator row {idx} has a non-finite or negative entry"));
+        }
+        if clamped[r.actuator] {
+            continue;
         }
         let ub = input_bounds[r.actuator];
         let c: Vec<f64> = r.y_row.iter().map(|v| r.gain * v).collect();
@@ -988,6 +1055,27 @@ fn check_spec(cert: &Cert, w: &Witness, raw: &[u8]) -> Result<SpecReport, String
     // f32: quantizing the input (|z_i| <= state_bounds[i]) and the gain alone costs at least this much per actuator;
     // catctl's bound includes |K_mi| u state_bounds[i] (the input rounding carried through the gain) and more, so half of
     // that (and a quarter of it, for the gain's own rounding) is a strict floor.
+    let limits: Option<&Vec<f64>> = match &sp.controller {
+        SpecController::SaturatedLinear { limits, .. } => Some(limits),
+        _ => None,
+    };
+    let direct = w.rounding_bound.as_ref().is_some_and(|r| r.codegen.as_deref() == Some("direct"));
+    let expected = if direct {
+        let k = match &sp.controller {
+            SpecController::Linear { k } | SpecController::SaturatedLinear { k, .. } => k,
+            SpecController::SwitchedLinear { .. } => return Err("direct f32 codegen certificate for a switched_linear spec".into()),
+        };
+        let k32: Vec<Vec<f32>> = k.iter().map(|r| r.iter().map(|g| *g as f32).collect()).collect();
+        let rails: Option<Vec<f32>> = limits.map(|l| l.iter().map(|v| fl_rz(*v)).collect());
+        let want: Option<Vec<f64>> = rails.as_ref().map(|r| r.iter().map(|v| *v as f64).collect());
+        let got = w.rounding_bound.as_ref().and_then(|r| r.rails_f32.clone());
+        if !same_bits(&want.clone().into_iter().collect(), &got.clone().into_iter().collect()) {
+            return Err(format!("rails_f32 {got:?} is not fl_rz(limits) = {want:?}"));
+        }
+        Some((k32, rails))
+    } else {
+        None
+    };
     let delta_u_floor = w.rounding_bound.as_ref().map(|_| {
         (0..nu)
             .map(|m| {
@@ -1000,11 +1088,114 @@ fn check_spec(cert: &Cert, w: &Witness, raw: &[u8]) -> Result<SpecReport, String
                         }
                     }
                 }
+                if let (true, Some(l)) = (direct, limits) {
+                    f = f.max(l[m] - fl_rz(l[m]) as f64);
+                }
                 f
             })
             .collect()
     });
-    Ok(SpecReport { vertices: vertices.len(), required_modes, delta_u_floor })
+    Ok(SpecReport { vertices: vertices.len(), required_modes, delta_u_floor, firmware_constants: None, expected })
+}
+
+/// Round a positive rail toward zero: the largest binary32 `<= l` (catctl's `direct::fl_rz`, re-derived).
+fn fl_rz(l: f64) -> f32 {
+    let r = l as f32;
+    if (r as f64) > l { r.next_down() } else { r }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FwLang {
+    C,
+    Rust,
+}
+
+/// Exact value of a C99 hexadecimal `float` literal (`[-]0x<hex>[.<hex>]p<+-dec>f`), `None` if malformed or not a
+/// binary32 value.
+fn parse_c_hex_f32(lit: &str) -> Option<f32> {
+    let (neg, rest) = match lit.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, lit),
+    };
+    let rest = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X"))?;
+    let rest = rest.strip_suffix('f').or_else(|| rest.strip_suffix('F'))?;
+    let (mant, exp) = rest.split_once(['p', 'P'])?;
+    let exp: i32 = exp.parse().ok()?;
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if int.is_empty() || int.len() + frac.len() > 15 || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let m = u64::from_str_radix(&format!("{int}{frac}"), 16).ok()?;
+    // m < 2^60 and the scaling is a power of two: exact in f64 (no subnormal or overflow for binary32 values).
+    let v = m as f64 * 2f64.powi(exp - 4 * frac.len() as i32);
+    let v = if neg { -v } else { v };
+    let r = v as f32;
+    (r.is_finite() && r as f64 == v).then_some(r)
+}
+
+/// Check the gain / rail constants of one emitted firmware file against `fl(K)` / `fl_rz(L)`: exactly one constant per
+/// non-zero `fl(K[m][j])` (`K_m_j`) and per rail (`L_m`), each bit-equal to the spec's rounding and used in the tick, and
+/// no other float constant. Returns the number of constants checked.
+fn check_firmware_constants(text: &str, lang: FwLang, k32: &[Vec<f32>], rails: Option<&[f32]>) -> Result<usize, String> {
+    let mut found: Vec<(String, f32)> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        let parsed = match lang {
+            FwLang::C => l.strip_prefix("static const float ").map(|r| {
+                let (name, rest) = r.split_once(" = ").ok_or_else(|| format!("malformed constant line {l:?}"))?;
+                let lit = rest.split(';').next().unwrap_or("").trim();
+                let name = name.strip_prefix("CONTROLLER_").ok_or_else(|| format!("constant {name} lacks the CONTROLLER_ prefix"))?;
+                Ok::<_, String>((name.to_string(), parse_c_hex_f32(lit).ok_or_else(|| format!("constant {name}: {lit:?} is not an exact binary32 hex literal"))?))
+            }),
+            FwLang::Rust => l.strip_prefix("const ").filter(|r| r.contains(": f32 = ")).map(|r| {
+                let (name, rest) = r.split_once(": f32 = ").ok_or_else(|| format!("malformed constant line {l:?}"))?;
+                let bits = rest.strip_prefix("f32::from_bits(0x").and_then(|b| b.split_once(')')).map(|(b, _)| b).ok_or_else(|| format!("constant {name}: not f32::from_bits(0x..)"))?;
+                let bits = u32::from_str_radix(bits, 16).map_err(|_| format!("constant {name}: bad bit pattern"))?;
+                Ok((name.to_string(), f32::from_bits(bits)))
+            }),
+        };
+        if let Some(p) = parsed {
+            found.push(p?);
+        }
+    }
+    let mut want: Vec<(String, f32)> = Vec::new();
+    for (m, row) in k32.iter().enumerate() {
+        for (j, g) in row.iter().enumerate() {
+            if *g != 0.0 {
+                want.push((format!("K_{m}_{j}"), *g));
+            }
+        }
+        if let Some(r) = rails {
+            want.push((format!("L_{m}"), r[m]));
+        }
+    }
+    for (name, v) in &found {
+        match want.iter().find(|(n, _)| n == name) {
+            None => return Err(format!("unexpected constant {name} = {v:e} (not a gain or rail of the spec)")),
+            Some((_, w)) if w.to_bits() != v.to_bits() => {
+                let what = if name.starts_with('L') { "fl_rz(L)" } else { "fl(K)" };
+                return Err(format!("constant {name} = {v:e} (0x{:08x}) is not {what} = {w:e} (0x{:08x})", v.to_bits(), w.to_bits()));
+            }
+            _ => {}
+        }
+        if found.iter().filter(|(n, _)| n == name).count() != 1 {
+            return Err(format!("constant {name} is defined more than once"));
+        }
+    }
+    for (name, _) in &want {
+        if !found.iter().any(|(n, _)| n == name) {
+            return Err(format!("constant {name} of the spec is missing"));
+        }
+        let ident = if lang == FwLang::C { format!("CONTROLLER_{name}") } else { name.clone() };
+        let uses = text.match_indices(&ident).filter(|(i, _)| {
+            let after = text[i + ident.len()..].chars().next();
+            !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') && !text[..*i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        }).count();
+        if uses < 2 {
+            return Err(format!("constant {name} is never used in the tick"));
+        }
+    }
+    Ok(want.len())
 }
 
 /// Unit roundoff of binary32 (`2^-24`).
@@ -1013,6 +1204,19 @@ const U32: f64 = 5.960464477539063e-8;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c_hex_f32_literals_parse_exactly() {
+        for (lit, v) in [("-0x1.333334p-2f", -0.3f32), ("-0x1.99999ap-3f", -0.2f32), ("0x1.799998p+2f", 5.8999996f32), ("0x1.8p+2f", 6.0f32), ("0x0p+0f", 0.0f32), ("-0x0p+0f", -0.0f32), ("0x1.fffffep+127f", f32::MAX)] {
+            assert_eq!(parse_c_hex_f32(lit).map(f32::to_bits), Some(v.to_bits()), "{lit}");
+        }
+        assert_eq!(parse_c_hex_f32("0x0.000002p-126f").map(f32::to_bits), Some(1));
+        for bad in ["0x1.8p+2", "1.5f", "0x1.8p+200f", "0x1.0000001p+0f", "0x.8p+0f", "0xg.0p+0f", "-0x1.8f"] {
+            assert_eq!(parse_c_hex_f32(bad), None, "{bad}");
+        }
+        assert_eq!(fl_rz(5.9).to_bits(), 0x40bccccc);
+        assert_eq!(fl_rz(6.0), 6.0);
+    }
 
     #[test]
     fn spectral_norm_upper_is_an_upper_bound() {

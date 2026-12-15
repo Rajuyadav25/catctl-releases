@@ -1,6 +1,6 @@
 [package]
 name = "catctl-verify"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Standalone checker for catctl cert.json: re-verifies the contraction bound, the operating envelope, the f32 rounding bound, the emitted file hashes and (with --spec) the plant.toml from the exported witness"
 license = "MIT OR Apache-2.0"

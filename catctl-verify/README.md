@@ -28,7 +28,9 @@ catctl-verify path/to/cert.json --allow-weak               # accept a Weak-tier 
   * `eps_t = max_v sum_m delta_u[m] ||T [B_v e_m; 0]||_2` over every plant vertex;
   * the ultimate bound `eps_t / (1 - rho)`, and the per-state bounds;
   * the `error_tol` gate;
-  * the envelope with the input bounds shrunk by `delta_u`. The ball must contain the ultimate bound.
+  * the envelope with the input bounds shrunk by `delta_u`. The ball must contain the ultimate bound. Witness version 2
+    (`codegen: "direct"`): an actuator whose exported binary32 rail `rails_f32[m]` lies within `input_bounds[m]` is
+    clamped by the firmware for every input, so its cell rows impose no cap.
 
   The exported values must equal the recomputation exactly.
 * **Files.** `outputs_sha256` must list the emitted files. A missing or empty list fails unless you pass `--no-files`.
@@ -62,8 +64,15 @@ With the `plant.toml` the certificate was built from, `catctl-verify` also check
 * **f32 floor.** Rounding the input (`|z_i| <= state_bounds[i]`) and the gain to `f32` alone causes an error of at least
   `|K_mi| 2^-24 state_bounds[i]` per actuator, and catctl's `delta_u[m]` always includes that term.
   * The checker requires `delta_u[m] >= max_i max(0.5 |K_mi - f32(K_mi)|, 0.25 2^-24 |K_mi|) state_bounds[i]`, a strict
-    floor below catctl's value. On the shipped examples catctl's `delta_u` is 26 to 135 times the floor.
+    floor below catctl's value. For direct codegen the floor also includes the rail error `L_m - fl_rz(L_m)`. On the
+    shipped examples catctl's `delta_u` is 8 to 24 times the floor.
   * So a shrunken `delta_u` is refused, even when `eps_t` and the ultimate bounds were recomputed consistently with it.
+* **Rails (direct f32).** `rails_f32` must equal `fl_rz(limits)` (the largest binary32 `<= L`) bit for bit.
+* **Firmware constants (direct f32).** It parses every `static const float CONTROLLER_*` in `controller.c` (C99 hex
+  float literal, parsed exactly) and every `const *: f32 = f32::from_bits(..)` in `controller.rs` that `outputs_sha256`
+  lists. There must be exactly one `K_m_j` per non-zero `fl(K[m][j])` and one `L_m` per rail, each bit-equal to
+  `fl(K)` / `fl_rz(L)` of the spec and used in the tick, and no other float constant. A perturbed constant fails even
+  when its file hash in `cert.json` was updated to match. With `--no-files` this check is skipped and says so.
 
 ## Trust boundary
 
@@ -80,7 +89,9 @@ intended.
 * a substituted or edited spec (hash);
 * a plant or bounds that differ from the spec;
 * dropped, added or altered closed-loop modes (completeness against the spec's plant and gains);
-* a `delta_u` below the unavoidable `f32` quantization error.
+* a `delta_u` below the unavoidable `f32` quantization error;
+* (direct f32) a rail or gain constant in the firmware, or a `rails_f32` entry, that differs from the spec's `fl(K)` /
+  `fl_rz(L)`.
 
 **What remains outside the checker, even with `--spec`:**
 
@@ -88,8 +99,9 @@ intended.
 * **`delta_u` above its floor.** It comes from catctl's forward error analysis of the emitted `f32` program, which the
   checker does not repeat.
 * **The exact-origin equilibrium proof.**
-* **Whether the emitted firmware actually realizes the spec's gains.** catctl's net-vs-spec realization check and its
-  bit-exact parity tests cover that. The checker only verifies the firmware's SHA-256 against `cert.json`.
+* **The arithmetic of the emitted tick beyond its constants.** With `--spec` the gain and rail constants are checked;
+  the operation order, signs and clamp statements are not parsed. catctl's bit-exact parity tests cover those.
+  Without `--spec`, `rails_f32` (which lifts the input-bound cap of a clamped actuator) is trusted like the modes.
 
 The spectral-norm upper bound is a port of catctl's, including its fixed floating-point safety margin for the Jacobi
 sweep.
